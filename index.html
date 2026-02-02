@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TaskPro - Micro Tasks Dashboard</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        body { background-color: #f0f2f5; font-family: 'Segoe UI', sans-serif; }
+        .stat-card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: none; }
+        .balance-amount { font-size: 2.2rem; font-weight: 700; color: #198754; }
+        .task-card { border: none; border-radius: 10px; margin-bottom: 15px; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.05); transition: 0.3s; }
+        #timer-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.98); color: white; display: none; flex-direction: column; z-index: 10000; }
+        #ad-frame-container { width: 100%; flex-grow: 1; border: none; display: none; background: white; }
+        .history-section { background: white; border-radius: 12px; padding: 20px; margin-top: 30px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
+    </style>
+</head>
+<body>
+
+<div id="timer-overlay">
+    <div id="timer-header" class="p-3 bg-dark text-center">
+        <h4 id="overlay-status">ඇඩ් එක නරඹන්න...</h4>
+        <div id="countdown-display" style="font-size: 2.5rem; font-weight: bold; color: #ffc107;">0</div>
+    </div>
+    <iframe id="ad-frame-container"></iframe>
+</div>
+
+<nav class="navbar navbar-expand-lg navbar-dark bg-primary">
+    <div class="container">
+        <a class="navbar-brand" href="#"><i class="fas fa-coins me-2"></i>TaskPro</a>
+        <div class="d-flex align-items-center text-white">
+            <span id="user-display" class="me-3 small">Loading...</span>
+            <button class="btn btn-warning btn-sm fw-bold me-2" data-bs-toggle="modal" data-bs-target="#withdrawModal">Withdraw</button>
+            <button class="btn btn-danger btn-sm" onclick="window.handleLogout()">Logout</button>
+        </div>
+    </div>
+</nav>
+
+<div class="container mt-4">
+    <div class="row mb-4 g-3 text-center">
+        <div class="col-md-4"><div class="stat-card"><h6>Balance</h6><div class="balance-amount">$<span id="balance">0.00</span></div></div></div>
+        <div class="col-md-4"><div class="stat-card"><h6>Completed</h6><h3 id="taskCount">0</h3></div></div>
+        <div class="col-md-4"><div class="stat-card"><h6>Account</h6><h3 class="text-info" id="sync-status">Active</h3></div></div>
+    </div>
+
+    <div id="dynamic-tasks">
+        <div class="text-center p-5"><div class="spinner-border text-primary"></div><p>Loading Tasks...</p></div>
+    </div>
+
+    <div class="history-section mb-5">
+        <h5 class="mb-3"><i class="fas fa-history me-2"></i>Withdrawal History</h5>
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead>
+                    <tr>
+                        <th>Amount</th>
+                        <th>Method</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody id="withdrawal-history-list">
+                    <tr><td colspan="3" class="text-center small text-muted">No history found</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="withdrawModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header"><h5>Withdraw Funds</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+            <div class="modal-body">
+                <label class="small">Amount ($)</label>
+                <input type="number" id="withdraw-amount" class="form-control mb-3" placeholder="Min 4.00">
+                <label class="small">Payment Method</label>
+                <select id="payment-method" class="form-select mb-3">
+                    <option value="Binance Pay">Binance Pay</option>
+                    <option value="PayPal">PayPal</option>
+                    <option value="USDT">USDT (TRC20)</option>
+                </select>
+                <label class="small">Wallet ID / Email</label>
+                <input type="text" id="wallet-details" class="form-control" placeholder="Enter details">
+            </div>
+            <div class="modal-footer"><button class="btn btn-success w-100" onclick="window.requestWithdrawal()">Submit Request</button></div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.0.0/firebase-app.js";
+    import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.0.0/firebase-auth.js";
+    import { getFirestore, doc, setDoc, updateDoc, increment, arrayUnion, onSnapshot, collection, query, where, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.0.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyB0GFOwQoMvHujBFKlaB7fvSibVtbLm4yo",
+        authDomain: "taskpro-201d2.firebaseapp.com",
+        projectId: "taskpro-201d2",
+        storageBucket: "taskpro-201d2.firebasestorage.app",
+        messagingSenderId: "160187663821",
+        appId: "1:160187663821:web:212c556709028391ebf084"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    let currentUserUID = null;
+    let userData = { balance: 0, tasksCompleted: 0, completedList: [] };
+
+    onAuthStateChanged(auth, async (user) => {
+        if (!user) {
+            window.location.href = "login.html";
+        } else {
+            currentUserUID = user.uid;
+            document.getElementById('user-display').innerText = user.email;
+
+            const userRef = doc(db, "users", currentUserUID);
+            
+            onSnapshot(userRef, (snap) => {
+                if (snap.exists()) {
+                    userData = snap.data();
+                } else {
+                    setDoc(userRef, {
+                        email: user.email,
+                        balance: 0,
+                        tasksCompleted: 0,
+                        completedList: [],
+                        lastTaskDate: new Date().toDateString()
+                    }, { merge: true });
+                }
+                updateUI();
+                loadTasks();
+                loadWithdrawalHistory(); // History එක load කරන function එක මෙතනට එක් කළා
+            });
+        }
+    });
+
+    function updateUI() {
+        document.getElementById('balance').innerText = (userData.balance || 0).toFixed(2);
+        document.getElementById('taskCount').innerText = userData.tasksCompleted || 0;
+    }
+
+    // Withdrawal History Load කිරීමේ නව function එක
+    function loadWithdrawalHistory() {
+        const historyList = document.getElementById('withdrawal-history-list');
+        const q = query(collection(db, "withdrawals"), where("userId", "==", currentUserUID));
+        
+        onSnapshot(q, (snapshot) => {
+            if (snapshot.empty) {
+                historyList.innerHTML = "<tr><td colspan='3' class='text-center small text-muted'>No history found</td></tr>";
+                return;
+            }
+
+            let html = "";
+            snapshot.forEach((doc) => {
+                const w = doc.data();
+                // Status එක Approved නම් එය Success ලෙසත් පෙන්ඩින් නම් Pending ලෙසත් පෙන්වයි
+                const statusBadge = w.status === 'Approved' ? 
+                    '<span class="badge bg-success">Success</span>' : 
+                    '<span class="badge bg-warning text-dark">Pending</span>';
+                
+                html += `
+                    <tr>
+                        <td class="fw-bold">$${w.amount.toFixed(2)}</td>
+                        <td class="small">${w.method}</td>
+                        <td>${statusBadge}</td>
+                    </tr>`;
+            });
+            historyList.innerHTML = html;
+        });
+    }
+
+    function loadTasks() {
+        const container = document.getElementById('dynamic-tasks');
+        onSnapshot(collection(db, "tasks"), (snapshot) => {
+            if (snapshot.empty) {
+                container.innerHTML = "<div class='alert alert-info text-center'>දැනට ටාස්ක් කිසිවක් නැත.</div>";
+                return;
+            }
+
+            let html = "";
+            snapshot.forEach((taskDoc) => {
+                const task = taskDoc.data();
+                const taskId = taskDoc.id;
+                const isDone = userData.completedList ? userData.completedList.includes(taskId) : false;
+
+                html += `
+                    <div class="card task-card p-3">
+                        <div class="d-flex align-items-center">
+                            <div class="flex-grow-1">
+                                <h6 class="fw-bold mb-0">${task.title}</h6>
+                                <small class="text-muted">${task.time}s | Earn: $${task.reward}</small>
+                            </div>
+                            <button class="btn ${isDone ? 'btn-success disabled' : 'btn-primary'} btn-sm" 
+                                onclick="window.startTask('${taskId}', ${task.time}, ${task.reward}, '${task.url}')">
+                                ${isDone ? 'Done' : 'Start'}
+                            </button>
+                        </div>
+                    </div>`;
+            });
+            container.innerHTML = html;
+        });
+    }
+
+    window.startTask = (taskId, seconds, reward, url) => {
+        const overlay = document.getElementById('timer-overlay');
+        const display = document.getElementById('countdown-display');
+        const adFrame = document.getElementById('ad-frame-container');
+        let timeLeft = seconds;
+
+        overlay.style.display = 'flex';
+        adFrame.style.display = 'block';
+        adFrame.src = url;
+        display.innerText = timeLeft;
+
+        const timer = setInterval(async () => {
+            timeLeft--;
+            display.innerText = timeLeft;
+            if (timeLeft <= 0) {
+                clearInterval(timer);
+                overlay.style.display = 'none';
+                adFrame.src = "";
+                await finalizeTask(taskId, reward);
+            }
+        }, 1000);
+    };
+
+    async function finalizeTask(taskId, reward) {
+        if (!currentUserUID) return;
+        try {
+            const userRef = doc(db, "users", currentUserUID);
+            await updateDoc(userRef, {
+                balance: increment(reward),
+                tasksCompleted: increment(1),
+                completedList: arrayUnion(taskId)
+            });
+            alert("සුභ පැතුම්! ඔබේ බැල්න්ස් එක අප්ඩේට් විය.");
+        } catch (e) {
+            console.error("Update Error:", e);
+            alert("දෝෂයකි: බැල්න්ස් එක අප්ඩේට් කිරීමට නොහැකි විය.");
+        }
+    }
+
+    window.requestWithdrawal = async () => {
+        const amt = parseFloat(document.getElementById('withdraw-amount').value);
+        const details = document.getElementById('wallet-details').value;
+        const method = document.getElementById('payment-method').value;
+
+        if (amt < 4 || isNaN(amt)) { alert("අවම $4 ක් අවශ්‍යයි."); return; }
+        if (amt > userData.balance) { alert("මුදල් ප්‍රමාණවත් නැත."); return; }
+        if (!details) { alert("කරුණාකර විස්තර ඇතුළත් කරන්න."); return; }
+
+        try {
+            await addDoc(collection(db, "withdrawals"), {
+                userId: currentUserUID,
+                userEmail: auth.currentUser.email,
+                amount: amt,
+                method: method,
+                details: details,
+                status: "Pending",
+                timestamp: serverTimestamp()
+            });
+            await updateDoc(doc(db, "users", currentUserUID), { balance: increment(-amt) });
+            alert("Withdrawal request sent!");
+        } catch (e) { alert("Error sending request."); }
+    };
+
+    window.handleLogout = () => signOut(auth);
+</script>
+</body>
+</html>

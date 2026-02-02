@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TaskPro Admin - Manage Tasks & Withdrawals</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { background-color: #f4f7f6; display: none; } 
+        .admin-section { background: white; border-radius: 12px; padding: 25px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); margin-bottom: 30px; }
+        .nav-tabs .nav-link { font-weight: 600; color: #555; }
+        .nav-tabs .nav-link.active { color: #0d6efd; border-bottom: 3px solid #0d6efd; }
+    </style>
+</head>
+<body>
+
+<div class="bg-dark text-white py-3 mb-4">
+    <div class="container d-flex justify-content-between align-items-center">
+        <h4><i class="fas fa-user-shield me-2"></i>TaskPro Control Center</h4>
+        <a href="index.html" class="btn btn-outline-light btn-sm">View Site</a>
+    </div>
+</div>
+
+<div class="container">
+    <ul class="nav nav-tabs mb-4" id="adminTab" role="tablist">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#withdrawals">Withdrawals</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tasks">Manage Tasks</button></li>
+    </ul>
+
+    <div class="tab-content">
+        <div class="tab-pane fade show active" id="withdrawals">
+            <div class="admin-section">
+                <h5 class="mb-4">Withdrawals Management</h5>
+                <div class="table-responsive">
+                    <table class="table align-middle">
+                        <thead><tr><th>User Email</th><th>Amount</th><th>Method</th><th>Status</th><th>Action</th></tr></thead>
+                        <tbody id="withdrawal-list"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="tasks">
+            <div class="row">
+                <div class="col-md-4">
+                    <div class="admin-section">
+                        <h5>Add New Task</h5>
+                        <form id="task-form">
+                            <div class="mb-2"><label class="small">Task Title</label><input type="text" id="t-title" class="form-control" required placeholder="e.g. Watch Video"></div>
+                            <div class="mb-2"><label class="small">Reward ($)</label><input type="number" step="0.01" id="t-reward" class="form-control" required placeholder="0.50"></div>
+                            <div class="mb-2"><label class="small">Time (Seconds)</label><input type="number" id="t-time" class="form-control" required placeholder="30"></div>
+                            <div class="mb-2"><label class="small">URL</label><input type="url" id="t-url" class="form-control" required placeholder="https://example.com"></div>
+                            <div class="mb-3"><label class="small">Type</label>
+                                <select id="t-type" class="form-select">
+                                    <option value="web">Ad Click (Web)</option>
+                                    <option value="video">Video</option>
+                                </select>
+                            </div>
+                            <button type="submit" class="btn btn-primary w-100">Add Task</button>
+                        </form>
+                    </div>
+                </div>
+                <div class="col-md-8">
+                    <div class="admin-section">
+                        <h5>Active Tasks</h5>
+                        <div class="table-responsive">
+                            <table class="table">
+                                <thead><tr><th>Title</th><th>Reward</th><th>Type</th><th>Action</th></tr></thead>
+                                <tbody id="active-tasks-list"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.0.0/firebase-app.js";
+    import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.0.0/firebase-auth.js";
+    import { getFirestore, collection, addDoc, onSnapshot, doc, updateDoc, deleteDoc, query, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.0.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyB0GFOwQoMvHujBFKlaB7fvSibVtbLm4yo",
+        authDomain: "taskpro-201d2.firebaseapp.com",
+        projectId: "taskpro-201d2",
+        storageBucket: "taskpro-201d2.firebasestorage.app",
+        messagingSenderId: "160187663821",
+        appId: "1:160187663821:web:212c556709028391ebf084"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const ADMIN_UID = "MQzYrJQpVqgSoCLMj1mKNSFAADf2";
+
+    onAuthStateChanged(auth, (user) => {
+        if (user && user.uid === ADMIN_UID) {
+            document.body.style.display = "block";
+            initAdminFunctions();
+        } else {
+            alert("අවසර නැත! (Unauthorized)");
+            window.location.href = "index.html";
+        }
+    });
+
+    function initAdminFunctions() {
+        // --- ටාස්ක් ඇතුළත් කිරීම ---
+        document.getElementById('task-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+                const title = document.getElementById('t-title').value;
+                const reward = parseFloat(document.getElementById('t-reward').value);
+                const time = parseInt(document.getElementById('t-time').value);
+                const url = document.getElementById('t-url').value;
+                const type = document.getElementById('t-type').value;
+
+                await addDoc(collection(db, "tasks"), {
+                    title: title,
+                    reward: reward,
+                    time: time,
+                    url: url,
+                    type: type,
+                    createdAt: serverTimestamp() 
+                });
+
+                e.target.reset();
+                alert("සාර්ථකයි! ටාස්ක් එක ඇතුළත් කරන ලදී.");
+            } catch (error) {
+                alert("දෝෂයක්: " + error.message);
+            }
+        });
+
+        // --- දැනට ඇති ටාස්ක් පෙන්වීම (orderBy ඉවත් කර ඇත) ---
+        onSnapshot(collection(db, "tasks"), (snap) => {
+            const list = document.getElementById('active-tasks-list');
+            list.innerHTML = "";
+            snap.forEach(taskDoc => {
+                const t = taskDoc.data();
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td>${t.title}</td>
+                    <td>$${t.reward}</td>
+                    <td><span class="badge bg-info">${t.type}</span></td>
+                    <td>
+                        <button class="btn btn-danger btn-sm" onclick="window.deleteTask('${taskDoc.id}')">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </td>`;
+                list.appendChild(tr);
+            });
+        });
+
+        // --- Withdrawal ඉල්ලීම් පෙන්වීම (orderBy ඉවත් කර ඇත) ---
+        onSnapshot(collection(db, "withdrawals"), (snap) => {
+            const list = document.getElementById('withdrawal-list');
+            list.innerHTML = "";
+            snap.forEach(docSnap => {
+                const w = docSnap.data();
+                const tr = document.createElement('tr');
+                const statusColor = w.status === 'Approved' ? 'text-success' : 'text-warning';
+                
+                tr.innerHTML = `
+                    <td>${w.userEmail}</td>
+                    <td>$${w.amount}</td>
+                    <td>${w.method} <br> <small class="text-muted">${w.details}</small></td>
+                    <td class="fw-bold ${statusColor}">${w.status}</td>
+                    <td>
+                        ${w.status === 'Pending' ? 
+                        `<button class="btn btn-success btn-sm" onclick="window.approveWithdrawal('${docSnap.id}')">Approve</button>` : 
+                        `<i class="fas fa-check-circle text-success"></i>`}
+                    </td>`;
+                list.appendChild(tr);
+            });
+        });
+    }
+
+    // Window functions for buttons
+    window.deleteTask = async (id) => {
+        if(confirm("මෙම ටාස්ක් එක ඉවත් කිරීමට අවශ්‍යද?")) {
+            await deleteDoc(doc(db, "tasks", id));
+        }
+    };
+
+    window.approveWithdrawal = async (id) => {
+        if(confirm("මෙම ඉල්ලීම අනුමත කිරීමට අවශ්‍යද?")) {
+            await updateDoc(doc(db, "withdrawals", id), { status: 'Approved' });
+            alert("Approved!");
+        }
+    };
+</script>
+</body>
+</html>
